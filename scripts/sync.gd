@@ -10,6 +10,8 @@ signal changed
 
 const BROKERS := ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt", "wss://test.mosquitto.org:8081/mqtt"]
 const RATE := 0.22
+const CONNECT_WAIT := 7.0              # 幾秒連不上就換下一個轉送服務
+const SILENT_WAIT := 8.0               # 觀看者幾秒收不到畫面就換下一個（分享者可能在另一個）
 
 var role := ""                         # ""、host 分享者、view 觀看者
 var code := ""
@@ -25,6 +27,11 @@ var _mac := PackedByteArray()
 var _t := 0.0
 var _ping := 0.0
 var _retry := 0.0
+var _hello := false
+var _wait := 0.0                       # 這條連線等了幾秒（連線中、訂閱中、沒有畫面）
+var _sub_ok := false
+var _sub_t := 0.0
+var _bye := false
 var _broker := 0
 var _rx := PackedByteArray()
 var _seq := 0
@@ -49,6 +56,8 @@ func start_host() -> String:
 	rng.randomize()
 	for i in 8:
 		c += str(rng.randi_range(0, 9))
+	while int(c[0]) % BROKERS.size() == 2:   # 第三個服務常常沒有回應，新的同步碼不用它（舊版的同步碼仍看得到）
+		c = str(rng.randi_range(0, 9)) + c.substr(1)
 	_begin("host", c)
 	return c
 
@@ -81,6 +90,7 @@ func _begin(r: String, c: String) -> void:
 	last_rx = -1.0
 	err = ""
 	peer_text = ""
+	_bye = false
 	_connect()
 	changed.emit()
 
@@ -199,6 +209,7 @@ func _on_blob(b: PackedByteArray) -> void:
 	elif role == "view":
 		if d.has("bye"):
 			peer_text = "對方已結束分享"
+			_bye = true
 			changed.emit()
 			return
 		last_rx = now
@@ -233,12 +244,12 @@ func status_text() -> String:
 		how.append("網路")
 	if Net.is_online():
 		how.append("區網")
-	if how.is_empty():
+	if how.is_empty() and not (role == "view" and last_rx >= 0.0):
 		return "正在連線…" + ("（%s）" % err if err != "" else "")
 	if role == "host":
 		return "分享中（%s）・觀看者 %d 位" % ["＋".join(PackedStringArray(how)), viewers]
 	var age := Time.get_ticks_msec() / 1000.0 - last_rx
-	return "已連線（%s）・%s" % ["＋".join(PackedStringArray(how)), "等待對方的畫面" if last_rx < 0.0 else ("同步中" if age < 6.0 else "對方 %d 秒沒有更新" % int(age))]
+	return "已連線（%s）・%s" % ["＋".join(PackedStringArray(how)) if not how.is_empty() else "重新連線中", "等待對方的畫面" if last_rx < 0.0 else ("同步中" if age < 6.0 else "對方 %d 秒沒有更新" % int(age))]
 
 
 # ---------------------------------------------------------- MQTT 3.1.1（只用 QoS 0）
@@ -246,12 +257,17 @@ func _connect() -> void:
 	if App.args.has("no-mqtt"):              # 測試：只走區網
 		return
 	link = "connecting"
+	_hello = false                         # 每條新連線都要重新打招呼
+	_sub_ok = false
+	_wait = 0.0
+	_ping = 0.0
 	_rx = PackedByteArray()
 	_ws = WebSocketPeer.new()
 	_ws.supported_protocols = PackedStringArray(["mqtt"])
 	_ws.inbound_buffer_size = 262144
-	if _ws.connect_to_url(BROKERS[_broker]) != OK:
-		_fail("無法連線")
+	var url: String = "wss://127.0.0.1:9/mqtt" if App.args.has("bad-broker") and int(App.arg("bad-broker")) == _broker else BROKERS[_broker]
+	if _ws.connect_to_url(url) != OK:
+		_next("無法連線")
 
 
 func _fail(why: String) -> void:
@@ -260,6 +276,26 @@ func _fail(why: String) -> void:
 	_ws = null
 	_retry = 3.0
 	changed.emit()
+
+
+## 換下一個轉送服務（觀看者會輪流找，所以分享者換了也找得到）
+func _next(why: String) -> void:
+	if _ws:
+		_ws.close()
+	var first := int(code[0]) % BROKERS.size()
+	var order := [first]
+	for i in 2:
+		if i != first:
+			order.append(i)
+	_broker = order[(order.find(_broker) + 1) % order.size()]
+	_fail(why)
+	_retry = 0.4
+	print("SYNC next ", _broker, " ", why)
+
+
+func _subscribe() -> void:
+	_sub_t = 0.0
+	_packet(0x82, PackedByteArray([0, 1]) + _str(_topic + ("/v" if role == "host" else "/h")) + PackedByteArray([0]))
 
 
 func _packet(head: int, body: PackedByteArray) -> void:
@@ -279,9 +315,6 @@ static func _str(s: String) -> PackedByteArray:
 	return PackedByteArray([b.size() >> 8, b.size() & 255]) + b
 
 
-var _hello := false
-
-
 func _process(dt: float) -> void:
 	if role == "":
 		return
@@ -291,6 +324,8 @@ func _process(dt: float) -> void:
 			_connect()
 	else:
 		_ws.poll()
+		_wait += dt
+		_sub_t += dt
 		match _ws.get_ready_state():
 			WebSocketPeer.STATE_OPEN:
 				if not _hello:
@@ -303,9 +338,19 @@ func _process(dt: float) -> void:
 				if _ping > 25.0 and _ws:
 					_ping = 0.0
 					_packet(0xC0, PackedByteArray())
+				# 還沒確認訂閱，或沒有人來觀看：再訂閱一次（重複訂閱不影響）
+				if link == "on" and _ws and _sub_t > (2.5 if not _sub_ok else 10.0) and (not _sub_ok or (role == "host" and viewers == 0)):
+					_subscribe()
 			WebSocketPeer.STATE_CLOSED:
-				_hello = false
-				_fail("轉送服務斷線，正在重連")
+				_next("轉送服務斷線，正在重連")
+		if _ws:
+			if not _sub_ok:
+				if _wait > CONNECT_WAIT:
+					_next("轉送服務沒有回應，換下一個")
+			elif role == "view" and not _bye:
+				var quiet := _wait if last_rx < 0.0 else minf(_wait, Time.get_ticks_msec() / 1000.0 - last_rx)
+				if quiet > SILENT_WAIT:
+					_next("還沒收到畫面，換下一個")
 	_t += dt
 	if _t >= RATE:
 		_t = 0.0
@@ -365,10 +410,16 @@ func _parse() -> void:
 			if body.size() > 1 and body[1] == 0:
 				link = "on"
 				err = ""
-				_packet(0x82, PackedByteArray([0, 1]) + _str(_topic + ("/v" if role == "host" else "/h")) + PackedByteArray([0]))
+				_subscribe()
 				_idle = 9.0
 				print("SYNC link on ", role)
 				changed.emit()
+			else:
+				_ws.close()
+		elif kind == 9 and body.size() > 2:
+			if body[2] < 0x80:
+				_sub_ok = true
+				_wait = 0.0 if role == "view" else _wait
 			else:
 				_ws.close()
 		elif kind == 3 and body.size() > 2:
