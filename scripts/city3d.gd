@@ -40,6 +40,9 @@ var _label: Label3D
 var _card: Node3D
 var _ring: MeshInstance3D
 var _ring_busy := false
+var _bal := 1.0                        # 各國航照明暗不同，自動平衡
+var _ort: Array = []                   # 目前地點的航照來源
+var _ground_mats: Array = []   # 用到地表影像的材質（換清楚版時一起換）
 var _grow := 0.0
 var _shape: BoxShape3D
 var _in_env := false
@@ -136,9 +139,17 @@ func open(p_lat: float, p_lon: float, p_span: float, p_title: String) -> void:
 		vec = await _vectors(gen)
 	if gen != _gen:
 		return
-	var img := await _ground(lat, lon, span, tw, vec, TEX, gen, 0.35, 0.75)
+	# 有官方航照的國家：直接拼高解析影像；其他地方用 10 公尺衛星影像＋描繪道路
+	var img: Image = null
+	var ort: Array = await Tiles.ortho(lat, lon) if span < 60000.0 else []
+	if not ort.is_empty() and gen == _gen:
+		img = await _mosaic(ort[0], _zoom_for(ort[1], span, 1600), lat, lon, span, gen, 0.35, 0.75)
+	if img == null and gen == _gen:
+		ort = []
+		img = await _ground(lat, lon, span, tw, vec, TEX, gen, 0.35, 0.75)
 	if gen != _gen:
 		return
+	_ort = ort
 	if img == null and dem.is_empty():
 		loading = false
 		progress.emit(1.0, "下載不到這個地點的影像，請確認網路連線。")
@@ -163,6 +174,125 @@ func open(p_lat: float, p_lon: float, p_span: float, p_title: String) -> void:
 	_grow = 0.0
 	print("CITY ", title, " span=", int(span), " tiles=", stats.tiles, " fail=", stats.fail, " buildings=", stats.buildings, " h=", int(job.hmin), "..", int(job.hmax), " top=", int(_top), " ms=", stats.ms)
 	ready_done.emit(true)
+	if not ort.is_empty():
+		_sharpen(ort, gen, img.get_width())
+
+
+## 先看得到，再換成更清楚的：背景下載更高一級的航照，好了就換上
+func _sharpen(ort: Array, gen: int, have: int) -> void:
+	var small := Tiles.web
+	var pack := _can_compress()
+	for px in [2900, 4096 if small else 5800]:
+		var z := _zoom_for(ort[1], span, px)
+		if int(span / Geo.tile_m(lat, z) * 256.0) > have + 8:
+			have = await _sharpen_to(ort, z, pack, gen)
+		if have == 0 or gen != _gen:
+			return
+
+
+func _sharpen_to(ort: Array, z: int, pack: bool, gen: int) -> int:
+	var t0 := Time.get_ticks_msec()
+	var im := await _mosaic(ort[0], z, lat, lon, span, gen)
+	if im == null or gen != _gen:
+		return 0
+	if pack:
+		await _thread(func(): im.compress(_fmt(), Image.COMPRESS_SOURCE_SRGB))
+	if gen != _gen:
+		return 0
+	var tex := ImageTexture.create_from_image(im)
+	for m: StandardMaterial3D in _ground_mats:
+		m.albedo_texture = tex
+	print("SHARP ", ort[0], " z=", z, " px=", im.get_width(), " packed=", im.is_compressed(), " ms=", Time.get_ticks_msec() - t0)
+	return im.get_width()
+
+
+static func _balance(im: Image) -> float:
+	var sum := 0.0
+	var w := im.get_width()
+	for j in 24:
+		for i in 24:
+			sum += im.get_pixel(int((i + 0.5) * w / 24.0), int((j + 0.5) * w / 24.0)).srgb_to_linear().get_luminance()
+	return clampf(0.115 / maxf(sum / 576.0, 0.01), 0.5, 1.15)
+
+
+static func _fmt() -> int:
+	return Image.COMPRESS_ETC2 if App.is_mobile() else Image.COMPRESS_S3TC
+
+
+## 這個平台能不能即時壓縮貼圖（省顯示記憶體）；線上版不行
+static func _can_compress() -> bool:
+	if Tiles.web or App.is_mobile():       # Quest 的 Godot 沒有內建 ETC2 壓縮
+		return false
+	var t := Image.create(16, 16, false, Image.FORMAT_RGB8)
+	return t.compress(_fmt()) == OK and t.is_compressed()
+
+
+## 不超過 px 像素時能用的最高層級
+func _zoom_for(zmax: int, sp: float, px: int) -> int:
+	var z := zmax
+	while z > 5 and sp / Geo.tile_m(lat, z) * 256.0 > px:
+		z -= 1
+	return z
+
+
+## 航照圖磚拼成剛好 sp 公尺見方的影像（全在背景執行緒，不經過顯示卡）；缺的地方用衛星影像補
+func _mosaic(src: String, z: int, la: float, lo: float, sp: float, gen: int, p0 := -1.0, p1 := 0.0) -> Image:
+	var c := Geo.tile(la, lo, z)
+	var r := sp / Geo.tile_m(la, z) / 2.0
+	var n := 1 << z
+	var x0 := int(floor(c.x - r))
+	var y0 := maxi(0, int(floor(c.y - r)))
+	var x1 := int(floor(c.x + r))
+	var y1 := mini(n - 1, int(floor(c.y + r)))
+	var raw := await _batch(src, z, x0, y0, x1, y1, gen, p0, p1)
+	if gen != _gen or raw.is_empty():
+		return null
+	var size := int(r * 2.0 * 256.0) / 4 * 4
+	var ox := int((c.x - r) * 256.0)
+	var oy := int((c.y - r) * 256.0)
+	var res := {"im": null, "ok": 0}
+	var put := func(k: Vector2i, im: Image, skip_blank: bool) -> void:
+		var t := Tiles.image(raw[k])
+		if t == null or (skip_blank and Tiles.blank(t)):
+			return
+		if t.get_format() != Image.FORMAT_RGB8:
+			t.convert(Image.FORMAT_RGB8)
+		im.blit_rect(t, Rect2i(0, 0, 256, 256), Vector2i(k.x * 256 - ox, k.y * 256 - oy))
+		res.ok += 1
+	var keys := raw.keys()
+	var canvas := Image.create(size, size, false, Image.FORMAT_RGB8)
+	canvas.fill(Color(0.07, 0.15, 0.2))
+	var total := (x1 - x0 + 1) * (y1 - y0 + 1)
+	if src != "s2":
+		var bad := {"n": total - raw.size()}
+		await _thread(func():
+			for k in keys:
+				if (raw[k] as PackedByteArray).size() < 2600 and Tiles.blank(Tiles.image(raw[k])):
+					bad.n += 1)
+		if bad.n > total * 0.6:
+			return null
+		if bad.n > 0:
+			var base := await _mosaic("s2", 14, la, lo, sp, gen)
+			if gen != _gen:
+				return null
+			if base:
+				await _thread(func():
+					base.clear_mipmaps()
+					base.resize(size, size, Image.INTERPOLATE_BILINEAR)
+					res.im = base)
+				canvas = res.im
+	if Tiles.web:                                      # 線上版沒有背景執行緒：分批做
+		for i in keys.size():
+			put.call(keys[i], canvas, src != "s2")
+			if i % 6 == 5:
+				await get_tree().process_frame
+		canvas.generate_mipmaps()
+	else:
+		await _thread(func():
+			for k in keys:
+				put.call(k, canvas, src != "s2")
+			canvas.generate_mipmaps())
+	return canvas if gen == _gen and res.ok > 0 else null
 
 
 func _thread(f: Callable) -> void:
@@ -185,12 +315,19 @@ func _batch(src: String, z: int, x0: int, y0: int, x1: int, y1: int, gen: int, p
 		for x in range(x0, x1 + 1):
 			_one(src, z, x, y, out, st)
 	var last := -1
+	var seen := 0
+	var stall := Time.get_ticks_msec()
 	while st.n < total and gen == _gen:
+		if st.n != seen:
+			seen = st.n
+			stall = Time.get_ticks_msec()
+		elif st.n > total * 0.9 and Time.get_ticks_msec() - stall > 5000:
+			break                                  # 剩一兩塊很慢就不等
 		if p0 >= 0.0 and st.n != last:
 			last = st.n
 			progress.emit(lerpf(p0, p1, float(st.n) / total), "正在下載衛星影像 %d／%d" % [st.n, total])
 		await get_tree().process_frame
-	return out
+	return out.duplicate()
 
 
 func _one(src: String, z: int, x: int, y: int, out: Dictionary, st: Dictionary) -> void:
@@ -648,10 +785,12 @@ func _make_nodes(job: Dictionary, img: Image) -> void:
 	var gm := StandardMaterial3D.new()
 	gm.roughness = 1.0
 	gm.metallic_specular = 0.08
+	_ground_mats = [gm]
 	gm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if img:
 		gm.albedo_texture = ImageTexture.create_from_image(img)
-		gm.albedo_color = Color(0.66, 0.66, 0.67) * gain()              # 影像本身已含陽光，再打光要先壓暗
+		_bal = _balance(img)
+		gm.albedo_color = Color(0.66, 0.66, 0.67) * gain() * _bal       # 影像本身已含陽光，再打光要先壓暗
 	else:
 		gm.albedo_color = Color(0.4, 0.45, 0.38)
 	var t: Array = job.terrain
@@ -696,7 +835,8 @@ func _make_nodes(job: Dictionary, img: Image) -> void:
 		if (r[3] as PackedInt32Array).size() > 0:
 			var rm := gm.duplicate() as StandardMaterial3D
 			rm.cull_mode = BaseMaterial3D.CULL_DISABLED
-			rm.albedo_color = Color(0.72, 0.71, 0.70) * gain()
+			rm.albedo_color = Color(0.70, 0.69, 0.68) * gain() * _bal
+			_ground_mats.append(rm)
 			_add(Globe._mesh(r[0], r[1], r[2], r[3]), rm)
 
 
@@ -772,6 +912,8 @@ func close() -> void:
 
 ## 相容渲染器（Quest、Mac、線上版）同樣的光照會比較暗 → 材質補亮
 static func gain() -> float:
+	if App.is_mobile():
+		return 1.75                          # 頭盔裡看起來更暗，再補亮
 	return 1.4 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 0.88
 
 
@@ -789,7 +931,11 @@ func _load_ring() -> void:
 	var gen := _gen
 	var rs := minf(span * (9.0 if span < 9000.0 else 4.0), 400000.0)
 	var dem := await _dem(lat, lon, rs, gen)
-	var img := await _ground(lat, lon, rs, false, [], 1024, gen, -1.0, 0.0) if gen == _gen else null
+	var img: Image = null
+	if not _ort.is_empty():
+		img = await _mosaic(_ort[0], _zoom_for(_ort[1], rs, 2100), lat, lon, rs, gen)
+	if img == null and gen == _gen:
+		img = await _mosaic("s2", _zoom_for(14, rs, 2100), lat, lon, rs, gen)
 	if gen == _gen and img:
 		var job := {}
 		var sp := span
@@ -806,7 +952,7 @@ func _load_ring() -> void:
 		if gen == _gen:
 			var m := StandardMaterial3D.new()
 			m.albedo_texture = ImageTexture.create_from_image(img)
-			m.albedo_color = Color(0.66, 0.66, 0.67) * gain()
+			m.albedo_color = Color(0.66, 0.66, 0.67) * gain() * _balance(img)
 			m.roughness = 1.0
 			m.metallic_specular = 0.05
 			_ring = _add(Globe._mesh(job.t[0], job.t[1], job.t[2], job.t[3]), m)

@@ -6,7 +6,7 @@
 
 ## 平台
 
-- **Meta Quest Pro**：眼動追蹤、雙手捏合、通透模式（v1.0.0 尚未經頭盔實機測試）
+- **Meta Quest Pro**：眼動追蹤、雙手捏合、通透模式（已實機測試）
 - **Windows 11**：滑鼠或 Tobii 眼動儀；內含管理伺服器
 - **macOS**：準備中，可先用線上版
 - **線上版**：<https://achir1015.github.io/zms-eyeglobe/>

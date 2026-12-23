@@ -11,10 +11,24 @@ const SRC := {
 	"s2": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg",
 	"bm": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg",
 	"tw": "https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}",
+	# 各國測繪機關的官方航照（免金鑰、標示來源即可）
+	"fr": "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}",
+	"jp": "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg",
+	"es": "https://www.ign.es/wmts/pnoa-ma?service=WMTS&request=GetTile&version=1.0.0&layer=OI.OrthoimageCoverage&style=default&format=image/jpeg&tilematrixset=GoogleMapsCompatible&tilematrix={z}&tilerow={y}&tilecol={x}",
+	"nl": "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/{z}/{x}/{y}.jpeg",
+	"ch": "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg",
+	"at": "https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg",
+	"us": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}",
 	"dem": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
 	"vec": "",
 }
-const CREDIT := "影像：Sentinel-2 cloudless（EOX，含修改之 Copernicus Sentinel 資料 2016–2017，CC BY 4.0）、內政部國土測繪中心、NASA GIBS／Blue Marble　地形：Mapzen Terrain Tiles　街圖與地址：© OpenStreetMap 貢獻者（ODbL）、OpenFreeMap、OpenMapTiles　人物：維基百科（CC BY-SA）、Wikidata"
+## 航照範圍：[來源, 最高層級, 緯度下, 緯度上, 經度左, 經度右]（邊界重疊時依序試，拿到空白就換下一個）
+const ORTHO := [
+	["nl", 19, 50.7, 53.6, 3.3, 7.3], ["ch", 19, 45.8, 47.9, 5.9, 10.6], ["at", 19, 46.3, 49.1, 9.5, 17.2],
+	["fr", 19, 41.2, 51.2, -5.3, 9.7], ["es", 19, 27.5, 44.0, -18.3, 4.4], ["jp", 18, 24.0, 46.0, 122.9, 146.1],
+	["us", 16, 18.0, 72.0, -180.0, -66.0],
+]
+const CREDIT := "影像：Sentinel-2 cloudless（EOX，含修改之 Copernicus Sentinel 資料 2016–2017，CC BY 4.0）、內政部國土測繪中心、IGN France（Licence Ouverte 2.0）、国土地理院 地理院タイル（加工）、IGN España PNOA（CC BY 4.0）、PDOK Beeldmateriaal.nl（CC BY 4.0）、swisstopo、basemap.at（CC BY 4.0）、USGS、NASA GIBS／Blue Marble　地形：Mapzen Terrain Tiles　街圖與地址：© OpenStreetMap 貢獻者（ODbL）、OpenFreeMap、OpenMapTiles　人物：維基百科（CC BY-SA）、Wikidata"
 const MAX_REQ := 8
 const CACHE_MB := 400
 
@@ -25,6 +39,23 @@ var _vec_wait := false
 var fail_count := 0
 var ok_count := 0
 var web := OS.has_feature("web")
+
+# 影像圖磚走連線池：少數幾條低優先權執行緒、連線重複使用（頭盔上每塊都重新握手會吃滿處理器）
+class Job:
+	extends RefCounted
+	signal finished
+	var url := ""
+	var path := ""
+	var data := PackedByteArray()
+	var cancelled := false
+
+const POOLED := ["s2", "bm", "tw", "dem", "fr", "jp", "es", "nl", "ch", "at", "us"]
+var _jobs: Array = []
+var _mx := Mutex.new()
+var _sem := Semaphore.new()
+var _threads: Array = []
+var _quit := false
+var _flying := 0
 
 
 func _ready() -> void:
@@ -46,7 +77,121 @@ func get_tile(src: String, z: int, x: int, y: int) -> PackedByteArray:
 		if tpl == "":
 			return PackedByteArray()
 	var url := tpl.replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y))
-	return await fetch(url, "user://tiles/%s_%d_%d_%d.bin" % [src, z, x, y])
+	var path := "user://tiles/%s_%d_%d_%d.bin" % [src, z, x, y]
+	if web or not src in POOLED:
+		return await fetch(url, path)
+	var j := Job.new()
+	j.url = url
+	j.path = path
+	_start_pool()
+	_mx.lock()
+	_jobs.append(j)
+	_mx.unlock()
+	_sem.post()
+	await j.finished
+	return j.data
+
+
+func _start_pool() -> void:
+	if not _threads.is_empty():
+		return
+	for i in (3 if App.is_mobile() else 6):
+		var t := Thread.new()
+		t.start(_worker, Thread.PRIORITY_LOW)
+		_threads.append(t)
+
+
+func _exit_tree() -> void:
+	_quit = true
+	for t in _threads:
+		_sem.post()
+	for t: Thread in _threads:
+		t.wait_to_finish()
+	_threads.clear()
+
+
+func _worker() -> void:
+	var conns := {}                        # 主機 → HTTPClient
+	while true:
+		_sem.wait()
+		if _quit:
+			return
+		_mx.lock()
+		var j: Job = _jobs.pop_front() if not _jobs.is_empty() else null
+		if j:
+			_flying += 1
+		_mx.unlock()
+		if j == null:
+			continue
+		if not j.cancelled:
+			if FileAccess.file_exists(j.path):
+				j.data = FileAccess.get_file_as_bytes(j.path)
+			if j.data.is_empty():
+				for attempt in 2:
+					var res := _http_get(conns, j.url)
+					j.data = res[1]
+					if res[0] in [200, 204, 400, 404] or _quit:
+						break
+				if not j.data.is_empty():
+					var f := FileAccess.open(j.path, FileAccess.WRITE)
+					if f:
+						f.store_buffer(j.data)
+		_job_done.call_deferred(j)
+
+
+func _job_done(j: Job) -> void:
+	_mx.lock()
+	_flying -= 1
+	_mx.unlock()
+	if j.data.is_empty():
+		fail_count += 1
+	else:
+		ok_count += 1
+	j.finished.emit()
+
+
+## 在下載執行緒裡用同一條連線抓一個網址 → [狀態碼, 內容]
+func _http_get(conns: Dictionary, url: String) -> Array:
+	var rest := url.trim_prefix("https://")
+	var host := rest.get_slice("/", 0)
+	var c: HTTPClient = conns.get(host)
+	var t_end := Time.get_ticks_msec() + 15000
+	if c == null or c.get_status() != HTTPClient.STATUS_CONNECTED:
+		c = HTTPClient.new()
+		c.read_chunk_size = 65536
+		conns.erase(host)
+		if c.connect_to_host("https://" + host, 443, TLSOptions.client()) != OK:
+			return [0, PackedByteArray()]
+		while c.get_status() in [HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING]:
+			c.poll()
+			if _quit or Time.get_ticks_msec() > t_end:
+				return [0, PackedByteArray()]
+			OS.delay_msec(8)
+		if c.get_status() != HTTPClient.STATUS_CONNECTED:
+			return [0, PackedByteArray()]
+	if c.request(HTTPClient.METHOD_GET, "/" + rest.substr(host.length() + 1), PackedStringArray([App.UA, "Accept: image/*"])) != OK:
+		return [0, PackedByteArray()]
+	while c.get_status() == HTTPClient.STATUS_REQUESTING:
+		c.poll()
+		if _quit or Time.get_ticks_msec() > t_end:
+			return [0, PackedByteArray()]
+		OS.delay_msec(6)
+	if not c.has_response():
+		return [0, PackedByteArray()]
+	var code := c.get_response_code()
+	var body := PackedByteArray()
+	while c.get_status() == HTTPClient.STATUS_BODY:
+		c.poll()
+		var b := c.read_response_body_chunk()
+		if b.is_empty():
+			if _quit or Time.get_ticks_msec() > t_end:
+				return [0, PackedByteArray()]
+			OS.delay_msec(4)
+		else:
+			body.append_array(b)
+	if c.get_status() == HTTPClient.STATUS_CONNECTED:
+		conns[host] = c
+	return [code, body if code == 200 else PackedByteArray()]
 
 
 ## 下載（有快取就讀快取）
@@ -68,10 +213,14 @@ func cancel_all() -> void:
 	for j in _q:
 		j.done = true
 	_q.clear()
+	_mx.lock()
+	for j: Job in _jobs:                   # 仍由執行緒逐一領走並回報，不會有人一直等
+		j.cancelled = true
+	_mx.unlock()
 
 
 func pending() -> int:
-	return _q.size() + _busy
+	return _q.size() + _busy + _jobs.size() + _flying
 
 
 func _pump() -> void:
@@ -124,6 +273,36 @@ func _vec_url() -> String:
 		_vec_tpl = str(d.tiles[0])
 	_vec_wait = false
 	return _vec_tpl
+
+
+## 這個地點可用的高解析航照 → [來源, 最高層級]；沒有就回傳空陣列
+func ortho(lat: float, lon: float) -> Array:
+	if Geo.in_taiwan(lat, lon):
+		return ["tw", 19]
+	for o in ORTHO:
+		if lat < o[2] or lat > o[3] or lon < o[4] or lon > o[5]:
+			continue
+		var c := Geo.tile(lat, lon, 16)
+		var im: Image = await image_bg(await get_tile(o[0], 16, int(c.x), int(c.y)))
+		if im and not blank(im):
+			return [o[0], o[1]]
+	return []
+
+
+## 圖磚是不是空白（國界外常給全白或全黑）
+static func blank(im: Image) -> bool:
+	var w := im.get_width()
+	var a := im.get_pixel(w / 2, w / 2)
+	if a.a < 0.5:
+		return true
+	if minf(a.r, minf(a.g, a.b)) < 0.98 and maxf(a.r, maxf(a.g, a.b)) > 0.02:
+		return false
+	for j in 5:
+		for i in 5:
+			var p := im.get_pixel((w - 1) * i / 4, (w - 1) * j / 4)
+			if p.a > 0.5 and absf(p.r - a.r) + absf(p.g - a.g) + absf(p.b - a.b) > 0.04:
+				return false
+	return true
 
 
 ## 在背景執行緒解碼（頭盔上在主執行緒解碼會掉幀）；convert：順便轉成指定格式
