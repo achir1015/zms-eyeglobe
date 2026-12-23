@@ -55,9 +55,13 @@ render_mode cull_disabled, shadows_disabled;
 uniform float gain = 1.0;
 varying vec3 vc;
 varying float seed;
-void vertex() { vc = COLOR.rgb; seed = COLOR.a; }
+varying vec3 vn;
+void vertex() { vc = COLOR.rgb; seed = COLOR.a; vn = MODELVIEW_NORMAL_MATRIX * NORMAL; }
 float h1(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void fragment() {
+	// 自己決定牆面朝向：Mac 顯示驅動判斷正反面會相反，陽光就照不到
+	vec3 nn = normalize(vn);
+	NORMAL = dot(nn, VIEW) < 0.0 ? -nn : nn;
 	vec2 g = UV / vec2(2.7 + seed * 1.4, 3.4);
 	vec2 f = fract(g);
 	vec2 w = fwidth(g);
@@ -221,7 +225,7 @@ static func _fmt() -> int:
 
 ## 這個平台能不能即時壓縮貼圖（省顯示記憶體）；線上版不行
 static func _can_compress() -> bool:
-	if Tiles.web or App.is_mobile():       # Quest 的 Godot 沒有內建 ETC2 壓縮
+	if Tiles.web or App.is_mobile() or OS.get_name() == "macOS":       # Quest 的 Godot 沒有內建 ETC2 壓縮；Mac 壓縮後地面會變黑
 		return false
 	var t := Image.create(16, 16, false, Image.FORMAT_RGB8)
 	return t.compress(_fmt()) == OK and t.is_compressed()
@@ -834,7 +838,8 @@ func _make_nodes(job: Dictionary, img: Image) -> void:
 		var r: Array = job.roofs
 		if (r[3] as PackedInt32Array).size() > 0:
 			var rm := gm.duplicate() as StandardMaterial3D
-			rm.cull_mode = BaseMaterial3D.CULL_DISABLED
+			if OS.get_name() != "macOS":         # Mac 雙面材質的光照方向會相反
+				rm.cull_mode = BaseMaterial3D.CULL_DISABLED
 			rm.albedo_color = Color(0.70, 0.69, 0.68) * gain() * _bal
 			_ground_mats.append(rm)
 			_add(Globe._mesh(r[0], r[1], r[2], r[3]), rm)
