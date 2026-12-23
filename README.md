@@ -4,6 +4,11 @@
 
 ![置身巴黎](docs/img/fly.jpg)
 <img width="1500" height="400" alt="image" src="https://github.com/user-attachments/assets/74807553-20e3-4140-9246-d2f752eb047d" />
+說明
+
+
+https://github.com/user-attachments/assets/b2ef9d2f-43ff-469c-8652-8c1593ac77a4
+
 
 ## 平台
 
