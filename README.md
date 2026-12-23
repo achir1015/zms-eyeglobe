@@ -3,6 +3,7 @@
 《蒼穹之眼：全球實境追蹤者》— 用眼睛在真實的地球上找地點、找人物、打字解謎。
 
 ![置身巴黎](docs/img/fly.jpg)
+<img width="1500" height="400" alt="image" src="https://github.com/user-attachments/assets/74807553-20e3-4140-9246-d2f752eb047d" />
 
 ## 平台
 
