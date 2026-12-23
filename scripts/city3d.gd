@@ -145,6 +145,7 @@ func open(p_lat: float, p_lon: float, p_span: float, p_title: String) -> void:
 		ready_done.emit(false)
 		return
 	progress.emit(0.8, "正在建立地形與建物…")
+	await get_tree().process_frame
 	_n = 96 if App.is_mobile() or Tiles.web else 144
 	var job := {"n": _n, "span": span, "dem": dem, "vec": vec, "img": img, "eiffel": Geo.km(lat, lon, 48.8584, 2.2945) < 0.4, "giza": Geo.km(lat, lon, 29.9765, 31.1313) < 2.0, "max_b": 3200 if App.is_mobile() else (4000 if Tiles.web else 12000)}
 	await _thread(func(): _build(job))
@@ -217,9 +218,8 @@ func _dem(la: float, lo: float, sp: float, gen: int) -> Dictionary:
 	var im := Image.create((x1 - x0 + 1) * 256, (y1 - y0 + 1) * 256, false, Image.FORMAT_RGB8)
 	im.fill(Color8(128, 0, 0))
 	for k: Vector2i in t:
-		var ti := Tiles.image(t[k])
+		var ti: Image = await Tiles.image_bg(t[k], Image.FORMAT_RGB8)
 		if ti:
-			ti.convert(Image.FORMAT_RGB8)
 			im.blit_rect(ti, Rect2i(0, 0, 256, 256), Vector2i((k.x - x0) * 256, (k.y - y0) * 256))
 	return {"data": im.get_data(), "w": im.get_width(), "h": im.get_height(), "ppm": 256.0 / Geo.tile_m(la, z), "cx": (c.x - x0) * 256.0, "cy": (c.y - y0) * 256.0}
 
@@ -277,8 +277,9 @@ func _ground(la: float, lo: float, sp: float, tw: bool, vec: Array, size: int, g
 	vp.queue_free()
 	if im == null or im.is_empty():
 		return null
-	im.convert(Image.FORMAT_RGB8)
-	await _thread(func(): im.generate_mipmaps())
+	await _thread(func():
+		im.convert(Image.FORMAT_RGB8)
+		im.generate_mipmaps())
 	return im
 
 
@@ -292,14 +293,12 @@ func _layer(src: String, la: float, lo: float, sp: float, z: int, gen: int, p0 :
 	var y1 := mini((1 << z) - 1, int(floor(c.y + r)))
 	var raw := await _batch(src, z, x0, y0, x1, y1, gen, p0, p1)
 	var t := []
-	var k := 0
 	for v: Vector2i in raw:
-		var im := Tiles.image(raw[v])
+		if gen != _gen:
+			break
+		var im: Image = await Tiles.image_bg(raw[v])      # 每格最多上傳一塊，避免頭盔掉幀
 		if im:
 			t.append([ImageTexture.create_from_image(im), (v.x - c.x) * tm + sp / 2.0, (v.y - c.y) * tm + sp / 2.0, tm])
-		k += 1
-		if k % 6 == 0:
-			await get_tree().process_frame
 	return {"t": t, "miss": (x1 - x0 + 1) * (y1 - y0 + 1) - t.size()}
 
 

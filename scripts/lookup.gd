@@ -240,7 +240,7 @@ func portrait(p: Dictionary) -> Texture2D:
 				url = str(pg[0].get("thumbnail", {}).get("source", ""))
 	if url == "":
 		return null
-	var im := Tiles.image(await Tiles.fetch(url, "user://tiles/p_%s.bin" % url.md5_text()))
+	var im: Image = await Tiles.image_bg(await Tiles.fetch(url, "user://tiles/p_%s.bin" % url.md5_text()))
 	if im == null:
 		return null
 	im.generate_mipmaps()

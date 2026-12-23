@@ -126,6 +126,25 @@ func _vec_url() -> String:
 	return _vec_tpl
 
 
+## 在背景執行緒解碼（頭盔上在主執行緒解碼會掉幀）；convert：順便轉成指定格式
+func image_bg(b: PackedByteArray, fmt := -1) -> Image:
+	if web or b.size() < 12:
+		var w := image(b)
+		if w and fmt >= 0 and w.get_format() != fmt:
+			w.convert(fmt)
+		return w
+	var res := [null]
+	var id := WorkerThreadPool.add_task(func():
+		var im := image(b)
+		if im and fmt >= 0 and im.get_format() != fmt:
+			im.convert(fmt)
+		res[0] = im)
+	while not WorkerThreadPool.is_task_completed(id):
+		await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(id)
+	return res[0]
+
+
 static func image(b: PackedByteArray) -> Image:
 	if b.size() < 12:
 		return null

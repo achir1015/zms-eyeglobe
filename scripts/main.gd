@@ -667,7 +667,7 @@ func _process(dt: float) -> void:
 		var hp: Vector3 = user.head_pos()
 		# 鎖在頭上：跟著頭的方向（含歪頭）一起轉，字幕永遠在視野下方、對眼睛來說是水平的
 		var hb: Basis = user.head.global_transform.basis.orthonormalized()
-		var want := hp + hb * Vector3(0, -0.3, -1.2)
+		var want := hp + hb * Vector3(0, -0.44, -1.15)
 		_sub3d.global_position = _sub3d.global_position.lerp(want, clampf(dt * 12.0, 0, 1))
 		_sub3d.global_basis = _sub3d.global_basis.orthonormalized().slerp(hb, clampf(dt * 12.0, 0, 1))
 	if _spot.visible:
@@ -757,8 +757,8 @@ func _build_xr_subtitles() -> void:
 	_sub3d = Label3D.new()
 	_sub3d.font = load("res://assets/fonts/ui_font.tres")
 	_sub3d.font_size = 40
-	_sub3d.pixel_size = 0.0017
-	_sub3d.width = 950
+	_sub3d.pixel_size = 0.0014
+	_sub3d.width = 860
 	_sub3d.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	_sub3d.outline_size = 14
 	_sub3d.outline_modulate = Color(0, 0, 0, 0.85)

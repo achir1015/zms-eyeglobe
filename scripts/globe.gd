@@ -639,10 +639,8 @@ func _load_patch(z: int, x0: int, y0: int) -> void:
 
 func _patch_tile(im: Image, z: int, x0: int, y0: int, i: int, j: int, got: Array) -> void:
 	var b := await Tiles.get_tile("bm", z, x0 + i, y0 + j)
-	var t := Tiles.image(b)
+	var t: Image = await Tiles.image_bg(b, Image.FORMAT_RGB8)
 	if t:
-		if t.get_format() != Image.FORMAT_RGB8:
-			t.convert(Image.FORMAT_RGB8)
 		im.blit_rect(t, Rect2i(0, 0, 256, 256), Vector2i(i * 256, j * 256))
 		got[1] += 1
 	got[0] += 1

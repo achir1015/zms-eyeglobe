@@ -7,7 +7,8 @@ ROOT="$(cd .. && pwd)"
 GODOT="/e/從零建置 Godot 賽車遊戲/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64.exe"
 export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$ROOT/keystore/zmseyeglobe.jks"
 export GODOT_ANDROID_KEYSTORE_RELEASE_USER=zmseyeglobe
-export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=android
+# 密碼放在專案外的 ../keystore/password.txt（只在本機）
+export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$(tr -d '\r\n' < "$ROOT/keystore/password.txt")"
 mkdir -p "$ROOT/build/release"
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || true
 # 輸出寫到檔案（不要接管線：Gradle 背景程序會一直佔著管線，指令就永遠不結束）
