@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://dcoxjtrv38krp"
+
+[deps]
+
+files=["res://tools/src/tw.zh.translation", "res://tools/src/tw.en.translation", "res://tools/src/tw.coord.translation", "res://tools/src/tw.pop.translation"]
+
+source_file="res://tools/src/tw.csv"
+dest_files=["res://tools/src/tw.zh.translation", "res://tools/src/tw.en.translation", "res://tools/src/tw.coord.translation", "res://tools/src/tw.pop.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

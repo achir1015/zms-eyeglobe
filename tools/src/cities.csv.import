@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://byc10fucp5w46"
+
+[deps]
+
+files=["res://tools/src/cities.zh.translation", "res://tools/src/cities.en.translation", "res://tools/src/cities.coord.translation", "res://tools/src/cities.pop.translation", "res://tools/src/cities.ctry.translation", "res://tools/src/cities.ctryen.translation", "res://tools/src/cities.cap.translation"]
+
+source_file="res://tools/src/cities.csv"
+dest_files=["res://tools/src/cities.zh.translation", "res://tools/src/cities.en.translation", "res://tools/src/cities.coord.translation", "res://tools/src/cities.pop.translation", "res://tools/src/cities.ctry.translation", "res://tools/src/cities.ctryen.translation", "res://tools/src/cities.cap.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

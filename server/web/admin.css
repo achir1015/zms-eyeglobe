@@ -1,0 +1,55 @@
+:root { --teal:#1f7a74; --teal2:#16605b; --ink:#1d2a2a; --muted:#66757a; --bg:#f4f7f6; --card:#fff; --line:#dde5e3; --bad:#c0392b; --ok:#2e8b57; --warm:#d7882b; }
+[hidden] { display:none !important; }
+* { box-sizing: border-box; }
+body { margin:0; font: 17px/1.55 "Microsoft JhengHei UI","Noto Sans TC",system-ui,sans-serif; color:var(--ink); background:var(--bg); }
+header { display:flex; align-items:center; gap:16px; padding:10px 20px; background:var(--teal); color:#fff; position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+header .logo { width:40px; height:40px; border-radius:9px; background:#fff; }
+header .ttl { display:flex; flex-direction:column; line-height:1.25; }
+header .ttl span { font-size:14px; opacity:.85; }
+nav { display:flex; gap:4px; flex:1; flex-wrap:wrap; }
+nav button { background:transparent; color:#fff; border:0; padding:8px 14px; border-radius:8px; font-size:16px; cursor:pointer; }
+nav button.on, nav button:hover { background:rgba(255,255,255,.18); }
+.who { font-size:15px; }
+main { max-width:1200px; margin:0 auto; padding:20px; }
+footer { text-align:center; color:var(--muted); font-size:14px; padding:20px; }
+h2 { margin:6px 0 14px; font-size:24px; }
+h3 { margin:4px 0 10px; font-size:19px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; margin-bottom:16px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:14px; }
+.stat { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 18px; }
+.stat b { display:block; font-size:32px; color:var(--teal); }
+.muted { color:var(--muted); }
+button, .btn { background:var(--teal); color:#fff; border:0; border-radius:9px; padding:8px 16px; font-size:16px; cursor:pointer; font-family:inherit; text-decoration:none; display:inline-block; }
+button:hover, .btn:hover { background:var(--teal2); }
+button.ghost { background:transparent; border:1px solid currentColor; }
+button.gray { background:#7b8a8e; } button.warm { background:var(--warm); } button.bad { background:var(--bad); }
+button.small { padding:4px 10px; font-size:14px; }
+input, select { font: inherit; padding:7px 10px; border:1px solid #c5d1cf; border-radius:8px; background:#fff; min-width:0; }
+label.f { display:flex; flex-direction:column; gap:4px; font-size:15px; color:var(--muted); }
+.row { display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; margin-bottom:12px; }
+table { width:100%; border-collapse:collapse; font-size:15.5px; }
+th, td { padding:7px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
+th { background:#eef4f3; font-weight:600; position:sticky; top:62px; }
+tr:hover td { background:#f8fbfa; }
+.tag { display:inline-block; padding:1px 8px; border-radius:20px; font-size:13px; background:#e4efee; color:var(--teal2); }
+.tag.demo { background:#fff1df; color:#a2600f; } .tag.off { background:#f6dcd9; color:var(--bad); }
+.pass { color:var(--ok); font-weight:600; } .fail { color:var(--bad); font-weight:600; }
+.bar { height:8px; background:#e5ecea; border-radius:6px; overflow:hidden; min-width:80px; }
+.bar i { display:block; height:100%; background:var(--teal); }
+.perm td, .perm th { text-align:center; } .perm td:first-child, .perm th:first-child { text-align:left; }
+dialog { border:0; border-radius:16px; padding:0; width:min(860px,95vw); box-shadow:0 20px 60px rgba(0,0,0,.3); }
+dialog .hd { background:var(--teal); color:#fff; padding:14px 20px; font-size:19px; }
+dialog .bd { padding:18px 20px; max-height:70vh; overflow:auto; }
+dialog .ft { padding:12px 20px; display:flex; gap:10px; justify-content:flex-end; border-top:1px solid var(--line); }
+#toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); background:#233; color:#fff; padding:10px 20px; border-radius:10px; opacity:0; transition:.3s; pointer-events:none; z-index:99; max-width:90vw; }
+#toast.show { opacity:.95; } #toast.err { background:var(--bad); }
+.login { max-width:440px; margin:40px auto; }
+.ips code { background:#eef4f3; padding:2px 8px; border-radius:6px; font-size:18px; }
+
+/* 密碼欄：用文字欄＋圓點遮罩（WebView2 的密碼欄在注音輸入法下有時打不進字） */
+.pw{-webkit-text-security:disc;text-security:disc;font-family:monospace}
+
+.grid2{display:grid;grid-template-columns:minmax(320px,1fr) 1.4fr;gap:16px}@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+tr.click{cursor:pointer}tr.click:hover td{background:#eef6f4}tr.sel td{background:#d9efe9}
+
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}

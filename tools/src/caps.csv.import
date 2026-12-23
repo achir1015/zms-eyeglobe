@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://bstjyuhco3kny"
+
+[deps]
+
+files=["res://tools/src/caps.ctry.translation", "res://tools/src/caps.ctryen.translation", "res://tools/src/caps.c.translation", "res://tools/src/caps.zh.translation", "res://tools/src/caps.en.translation", "res://tools/src/caps.coord.translation"]
+
+source_file="res://tools/src/caps.csv"
+dest_files=["res://tools/src/caps.ctry.translation", "res://tools/src/caps.ctryen.translation", "res://tools/src/caps.c.translation", "res://tools/src/caps.zh.translation", "res://tools/src/caps.en.translation", "res://tools/src/caps.coord.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true
