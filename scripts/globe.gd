@@ -257,6 +257,16 @@ func _build_reticle() -> void:
 	_ret.add_child(_lbl)
 
 
+## 打開地球後才會出現的東西（給 warm.gd 先編譯材質）：地圖貼片、準心、地名、標記
+func warm_nodes() -> Array:
+	var stem := MeshInstance3D.new()
+	stem.material_override = _flat(Color.WHITE)
+	stem.visible = false
+	add_child(stem)
+	stem.get_tree().create_timer(20.0).timeout.connect(stem.queue_free)
+	return [_patch, _ret_ring, _ret_fill, _lbl, stem]
+
+
 # ---------------------------------------------------------- 位置與視角
 func radius() -> float:
 	return R0 * zoom

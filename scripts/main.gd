@@ -71,11 +71,28 @@ func _ready() -> void:
 	Snd.line_finished.connect(func(_id): _show_sub(""))
 	_on_user_changed()
 	_recenter.call_deferred()
+	if not App.xr and Warm.needed():
+		_warm_up()
 	if not App.test_mode:
 		Updater.check.call_deferred()
 		if not App.settings.tutorial_done:
 			_first_run.call_deferred()
 	_run_test.call_deferred()
+
+
+## Mac：把第一次顯示的停頓分散開（見 warm.gd），連同打開地球時才出現的視窗、準心、地圖貼片
+func _warm_up() -> void:
+	var w := Warm.new()
+	w.name = "Warm"
+	add_child(w)
+	var p := Panel3D.make(self, Control.new(), Vector2i(16, 16), 0.1, Vector3.ZERO, 0.0, "", true)
+	p.visible = false
+	for a in p.find_children("*", "Area3D", true, false):
+		a.collision_layer = 0
+	var extra: Array = p.find_children("*", "GeometryInstance3D", true, false)
+	extra.append_array(world.globe.warm_nodes())
+	await w.run(self, hud, extra)
+	p.queue_free()
 
 
 func _recenter() -> void:
