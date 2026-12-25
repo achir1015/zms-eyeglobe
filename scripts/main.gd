@@ -29,7 +29,7 @@ var _tutor_skip := false
 
 
 func _ready() -> void:
-	get_tree().auto_accept_quit = OS.get_name() != "Windows"      # 關視窗時先走 bye()
+	get_tree().auto_accept_quit = not DIRECT_EXIT                 # 關視窗時先走 bye()
 	App.main = self
 	if OS.get_name() == "Android":
 		OS.request_permissions()          # Quest Pro：眼動追蹤、臉部追蹤權限（第一次會詢問）
@@ -308,8 +308,9 @@ func recenter_view() -> void:
 	launcher.recenter(user.head_pos(), user.head_yaw())
 
 
-## 關閉程式。Windows 上引擎最後釋放顯示驅動（Intel Vulkan）時偶爾會當掉（堆積損毀 c0000374），
+## 關閉程式。引擎最後釋放資源時會當掉：Windows（Intel Vulkan）偶爾堆積損毀 c0000374，macOS 則是 SIGSEGV，
 ## 所以自己先存檔、停止下載與同步，再直接結束，不走引擎的收尾。伺服器會發現本程式不在了而自行正常關閉。
+static var DIRECT_EXIT := OS.get_name() in ["Windows", "macOS"]
 var _leaving := false
 
 
@@ -320,7 +321,7 @@ func bye() -> void:
 	Eye.stop_tobii()
 	Sync.stop()
 	App.save()
-	if OS.get_name() != "Windows":
+	if not DIRECT_EXIT:
 		get_tree().quit()
 		return
 	Tiles.stop_writing()
@@ -329,7 +330,7 @@ func bye() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and OS.get_name() == "Windows":
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and DIRECT_EXIT:
 		bye()
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		go_home()                                    # 手機返回鍵／返回手勢＝回主畫面
