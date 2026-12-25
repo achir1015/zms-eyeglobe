@@ -55,6 +55,7 @@ var _mx := Mutex.new()
 var _sem := Semaphore.new()
 var _threads: Array = []
 var _quit := false
+var _prune_task := -1
 var _flying := 0
 
 
@@ -62,7 +63,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	if not web:
 		DirAccess.make_dir_recursive_absolute("user://tiles")
-		_prune.call_deferred()
+		_prune_task = WorkerThreadPool.add_task(_prune, false, "整理圖磚快取")
 
 
 ## 要一塊圖磚；等到有結果才回傳（失敗回傳空陣列）
@@ -108,6 +109,9 @@ func stop_writing() -> void:
 
 func _exit_tree() -> void:
 	_quit = true
+	if _prune_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_prune_task)
+		_prune_task = -1
 	for t in _threads:
 		_sem.post()
 	for t: Thread in _threads:
@@ -343,6 +347,8 @@ static func image(b: PackedByteArray) -> Image:
 	return im if e == OK and not im.is_empty() else null
 
 
+## 快取太大時刪掉最舊的。在背景執行緒做，而且只查檔案大小、不打開檔案：
+## Mac 上防毒會掃描每個打開的檔案，幾千個圖磚會讓畫面卡住十幾秒（這時按結束也沒反應）。
 func _prune() -> void:
 	var d := DirAccess.open("user://tiles")
 	if d == null:
@@ -350,17 +356,18 @@ func _prune() -> void:
 	var list := []
 	var total := 0
 	for f in d.get_files():
+		if _quit:
+			return
 		var p := "user://tiles/" + f
-		var fa := FileAccess.open(p, FileAccess.READ)
-		if fa:
-			var sz := fa.get_length()
+		var sz := FileAccess.get_size(p)
+		if sz > 0:
 			total += sz
 			list.append([FileAccess.get_modified_time(p), sz, f])
 	if total < CACHE_MB * 1048576:
 		return
 	list.sort_custom(func(a, b): return a[0] < b[0])
 	for it in list:
-		if total < CACHE_MB * 1048576 * 0.7:
+		if _quit or total < CACHE_MB * 1048576 * 0.7:
 			break
 		d.remove(it[2])
 		total -= it[1]
