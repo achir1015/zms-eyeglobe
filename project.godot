@@ -7,7 +7,7 @@ config_version=5
 
 config/name="資料助秘眼動查詢遊戲"
 config/description="蒼穹之眼：全球實境追蹤者。用眼睛轉動寫實地球、找地標、查地址與人物，降落看真實地形與建物；Quest Pro 眼動追蹤、同步電腦與網頁；MariaDB 帳號權限與紀錄"
-config/version="1.0.3"
+config/version="1.0.4"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 config/icon="res://icon.png"
