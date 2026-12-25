@@ -2,7 +2,7 @@ extends Node
 ## 全域：版本、設定、使用者（帳號／權限）、學習紀錄、測試參數。
 ## 資料先存在本機 user://；連上「資料助秘眼動查詢遊戲管理伺服器」（MariaDB）後自動同步。
 
-const APP_VERSION := "1.0.4"
+const APP_VERSION := "1.0.5"
 const APP_NAME := "資料助秘眼動查詢遊戲"
 const SHORT_NAME := "眼動查詢"
 const CREDIT := "開發：吳玉柱 先生 與 Claude AI Opus 5.6"
