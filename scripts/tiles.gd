@@ -101,6 +101,11 @@ func _start_pool() -> void:
 		_threads.append(t)
 
 
+## 程式要直接結束了（main.gd 的 bye()）：不再寫新的快取檔，免得留下寫到一半的圖磚
+func stop_writing() -> void:
+	_quit = true
+
+
 func _exit_tree() -> void:
 	_quit = true
 	for t in _threads:
@@ -132,7 +137,7 @@ func _worker() -> void:
 					j.data = res[1]
 					if res[0] in [200, 204, 400, 404] or _quit:
 						break
-				if not j.data.is_empty():
+				if not j.data.is_empty() and not _quit:
 					var f := FileAccess.open(j.path, FileAccess.WRITE)
 					if f:
 						f.store_buffer(j.data)

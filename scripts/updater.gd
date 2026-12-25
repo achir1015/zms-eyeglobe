@@ -137,4 +137,4 @@ func _on_downloaded(result: int, code: int, _h: PackedStringArray, _b: PackedByt
 		failed.emit("無法啟動安裝程式。")
 		return
 	await get_tree().create_timer(0.8).timeout
-	get_tree().quit()
+	App.main.bye()

@@ -29,6 +29,7 @@ var _tutor_skip := false
 
 
 func _ready() -> void:
+	get_tree().auto_accept_quit = OS.get_name() != "Windows"      # 關視窗時先走 bye()
 	App.main = self
 	if OS.get_name() == "Android":
 		OS.request_permissions()          # Quest Pro：眼動追蹤、臉部追蹤權限（第一次會詢問）
@@ -307,7 +308,29 @@ func recenter_view() -> void:
 	launcher.recenter(user.head_pos(), user.head_yaw())
 
 
+## 關閉程式。Windows 上引擎最後釋放顯示驅動（Intel Vulkan）時偶爾會當掉（堆積損毀 c0000374），
+## 所以自己先存檔、停止下載與同步，再直接結束，不走引擎的收尾。伺服器會發現本程式不在了而自行正常關閉。
+var _leaving := false
+
+
+func bye() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	Eye.stop_tobii()
+	Sync.stop()
+	App.save()
+	if OS.get_name() != "Windows":
+		get_tree().quit()
+		return
+	Tiles.stop_writing()
+	await get_tree().create_timer(0.25).timeout          # 讓離線通知送出去、正在寫的快取檔寫完
+	OS.kill(OS.get_process_id())
+
+
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and OS.get_name() == "Windows":
+		bye()
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		go_home()                                    # 手機返回鍵／返回手勢＝回主畫面
 
@@ -1031,5 +1054,4 @@ func _run_test() -> void:
 	print("TEST_OK xr=", App.xr, " windows=", windows.size(), " env=", env.mode, " records=", App.records.size(),
 		" calibs=", App.calibs.size(), " gazes=", App.gazes.size(), " net=", Net.status, " user=", App.settings.user)
 	if not App.args.has("stay"):
-		Eye.stop_tobii()
-		get_tree().quit()
+		bye()
