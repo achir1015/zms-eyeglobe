@@ -27,6 +27,9 @@ func _ready() -> void:
 	bar.custom_minimum_size = Vector2(0, 20)
 	body.add_child(bar)
 	var h2 := Ui.hbox(body, 12)
+	if Updater.by_store():
+		st.text = "更新由 Meta Horizon 商店自動安裝。"
+		return
 	Ui.button(h2, "檢查更新", func(): st.text = "檢查中…"; Updater.check(), 28, Ui.BLUE)
 	upd = Ui.button(h2, "下載並更新", func(): Updater.apply_update(), 28, Ui.OK)
 	upd.visible = false

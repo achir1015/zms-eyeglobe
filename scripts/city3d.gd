@@ -162,7 +162,7 @@ func open(p_lat: float, p_lon: float, p_span: float, p_title: String) -> void:
 	progress.emit(0.8, "正在建立地形與建物…")
 	await get_tree().process_frame
 	_n = 96 if App.is_mobile() or Tiles.web else 144
-	var job := {"n": _n, "span": span, "dem": dem, "vec": vec, "img": img, "eiffel": Geo.km(lat, lon, 48.8584, 2.2945) < 0.4, "giza": Geo.km(lat, lon, 29.9765, 31.1313) < 2.0, "max_b": 3200 if App.is_mobile() else (4000 if Tiles.web else 12000)}
+	var job := {"n": _n, "span": span, "dem": dem, "vec": vec, "img": img, "t101": _t101_at(lat, lon, span), "eiffel": Geo.km(lat, lon, 48.8584, 2.2945) < 0.4, "giza": Geo.km(lat, lon, 29.9765, 31.1313) < 2.0, "max_b": 3200 if App.is_mobile() else (4000 if Tiles.web else 12000)}
 	await _thread(func(): _build(job))
 	if gen != _gen:
 		return
@@ -210,13 +210,13 @@ func _sharpen_to(ort: Array, z: int, pack: bool, gen: int) -> int:
 	return im.get_width()
 
 
-static func _balance(im: Image) -> float:
+static func _balance(im: Image, most := 1.15) -> float:
 	var sum := 0.0
 	var w := im.get_width()
 	for j in 24:
 		for i in 24:
 			sum += im.get_pixel(int((i + 0.5) * w / 24.0), int((j + 0.5) * w / 24.0)).srgb_to_linear().get_luminance()
-	return clampf(0.115 / maxf(sum / 576.0, 0.01), 0.5, 1.15)
+	return clampf(0.115 / maxf(sum / 576.0, 0.01), 0.5, most)
 
 
 static func _fmt() -> int:
@@ -609,6 +609,8 @@ static func _buildings(job: Dictionary, h: PackedFloat32Array, hmin: float) -> v
 				var c: Vector2 = o + ring[0] * s
 				if absf(c.x) > half * 0.975 or absf(c.y) > half * 0.975:
 					continue
+				if job.t101 != Vector2.INF and c.distance_to(job.t101) < 55.0 and hh > 60.0:
+					continue                                 # 台北 101 另外做
 				if job.eiffel and c.length() < 100.0:
 					continue                                 # 艾菲爾鐵塔另外做鏤空鐵架
 				list.append([c.length() - hh * 6.0, f, o, s, hh, ring])
@@ -670,6 +672,8 @@ static func _buildings(job: Dictionary, h: PackedFloat32Array, hmin: float) -> v
 			col = col.lerp(Color.html(oc), 0.75)
 		elif hh > 90.0:
 			col = col.lerp(Color(0.30, 0.42, 0.48), 0.6)       # 高樓多半是玻璃帷幕
+		col.s = minf(col.s, 0.07 if col.h > 0.64 and col.h < 0.985 else 0.26)     # 地圖上的顏色常是純色；真的牆面沒有亮紫、粉紅
+		col.v = minf(col.v, 0.7)
 		col.a = rng.randf()
 		var apex := Vector2.INF
 		if job.giza and hh > 15.0 and ar > 1500.0:           # 金字塔：往中心收成尖頂
@@ -711,6 +715,12 @@ static func _buildings(job: Dictionary, h: PackedFloat32Array, hmin: float) -> v
 	if job.eiffel:
 		job.tower = _eiffel(_h_at(h, job.n, sp, 0.0, 0.0) - hmin)
 		ctop = maxf(ctop, _h_at(h, job.n, sp, 0.0, 0.0) - hmin + 330.0)
+	if job.t101 != Vector2.INF:
+		var q: Vector2 = job.t101
+		var gy := _h_at(h, job.n, sp, q.x, q.y) - hmin
+		job.t101_mesh = _taipei101(Vector3(q.x, gy, q.y))
+		if q.length() < sp * 0.09:
+			ctop = maxf(ctop, gy + 508.0)
 	job.nb = list.size()
 	job.ctop = ctop
 	job.walls = [wv, wn, wu, wc, wi]
@@ -764,6 +774,105 @@ static func _eiffel(y0: float) -> ArrayMesh:
 	return st.commit()
 
 
+## 台北 101：斜收的基座、八節外擴的竹節、收頂與尖塔（高 508 公尺），四角內縮
+const M_DEG := 40075016.686 / 360.0
+const T101 := Vector2(25.03362, 121.56487)
+const GLASS := """
+shader_type spatial;
+render_mode cull_disabled;
+uniform float gain = 1.0;
+uniform float sky = 0.0;                 // 玻璃映出的天空光（頭盔的繪圖方式背光面幾乎全黑，要自己補）
+varying vec3 vn;
+varying vec3 wn;
+void vertex() { vn = MODELVIEW_NORMAL_MATRIX * NORMAL; wn = NORMAL; }
+void fragment() {
+	vec3 nn = normalize(vn);
+	NORMAL = dot(nn, VIEW) < 0.0 ? -nn : nn;
+	vec2 g = UV / vec2(1.5, 4.2);
+	vec2 w = fwidth(g);
+	vec2 f = fract(g);
+	float a = smoothstep(0.0, 0.02, f.y - 0.70);
+	float slab = mix(a, 0.30, clamp(w.y * 1.4, 0.0, 1.0));
+	float mul = mix(step(0.90, f.x), 0.10, clamp(w.x * 1.6, 0.0, 1.0));
+	vec3 glass = vec3(0.075, 0.20, 0.205);
+	vec3 c = mix(glass, vec3(0.20, 0.33, 0.32), slab * 0.75);
+	c = mix(c, vec3(0.34, 0.42, 0.41), mul * 0.6);
+	c = mix(c, COLOR.rgb, COLOR.a);
+	ALBEDO = c * gain;
+	METALLIC = 0.25 * (1.0 - COLOR.a);
+	ROUGHNESS = mix(0.16, 0.5, max(slab, COLOR.a));
+	SPECULAR = 0.7;
+	float fr = pow(1.0 - clamp(abs(dot(nn, VIEW)), 0.0, 1.0), 3.0);
+	float side = 0.75 + 0.25 * normalize(wn).x;            // 各面亮度略有不同，才看得出稜角
+	vec3 refl = mix(vec3(0.13, 0.24, 0.27), vec3(0.42, 0.55, 0.66), fr * 0.7) * side;
+	EMISSION = mix(refl * (1.0 + slab * 0.45 + mul * 0.35), c * 0.5, COLOR.a) * sky;
+}
+"""
+
+
+static func _ring_pts(r: float, notch: float) -> PackedVector2Array:
+	var p := PackedVector2Array()
+	var n := notch
+	for k in 4:                                    # 每個角內縮兩階
+		var b := Transform2D(k * PI / 2, Vector2.ZERO)
+		for q in [Vector2(r, -r + 2 * n), Vector2(r, r - 2 * n), Vector2(r - n, r - 2 * n), Vector2(r - n, r - n), Vector2(r - 2 * n, r - n), Vector2(r - 2 * n, r)]:
+			if q != Vector2(r, -r + 2 * n):
+				p.append(b * q)
+		p.append(b * Vector2(-r + 2 * n, r))
+	return p
+
+
+static func _taipei101(o: Vector3) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# [底高, 頂高, 底半寬, 頂半寬, 角內縮, 顏色（a＝蓋過玻璃的程度）]
+	var secs := [[-3.0, 113.0, 31.0, 23.0, 2.6, Color(0, 0, 0, 0)], [113.0, 118.0, 21.5, 21.5, 2.2, Color(0.30, 0.36, 0.35, 1)]]
+	var y := 118.0
+	for i in 8:
+		secs.append([y, y + 31.6, 21.8, 26.0, 2.6, Color(0, 0, 0, 0)])
+		secs.append([y + 31.6, y + 33.6, 26.6, 26.6, 2.6, Color(0.42, 0.48, 0.46, 1)])
+		y += 33.6
+	secs.append_array([[y, y + 18.0, 17.0, 16.0, 2.0, Color(0, 0, 0, 0)], [y + 18.0, y + 42.0, 12.0, 11.0, 1.6, Color(0, 0, 0, 0)], [y + 42.0, y + 46.0, 13.0, 13.0, 1.6, Color(0.42, 0.48, 0.46, 1)],
+		[y + 46.0, y + 56.0, 6.0, 5.0, 0.8, Color(0.40, 0.45, 0.44, 1)], [y + 56.0, 508.0, 2.2, 0.5, 0.2, Color(0.55, 0.58, 0.58, 1)]])
+	for s in secs:
+		var a := _ring_pts(s[2], s[4])
+		var b := _ring_pts(s[3], s[4])
+		var col: Color = s[5]
+		var n := a.size()
+		var u := 0.0
+		for i in n:
+			var j := (i + 1) % n
+			var p := [o + Vector3(a[i].x, s[0], a[i].y), o + Vector3(a[j].x, s[0], a[j].y), o + Vector3(b[j].x, s[1], b[j].y), o + Vector3(b[i].x, s[1], b[i].y)]
+			var nv: Vector3 = (p[3] - p[0]).cross(p[1] - p[0]).normalized()
+			var len: float = p[0].distance_to(p[1])
+			var uv := [Vector2(u, s[0]), Vector2(u + len, s[0]), Vector2(u + len, s[1]), Vector2(u, s[1])]
+			for k in [0, 1, 2, 0, 2, 3]:
+				st.set_color(col)
+				st.set_normal(nv)
+				st.set_uv(uv[k])
+				st.add_vertex(p[k])
+			u += len
+		for cap in [[a, s[0], Vector3.DOWN], [b, s[1], Vector3.UP]]:
+			for i in range(n):
+				for q in [Vector2.ZERO, cap[0][i], cap[0][(i + 1) % n]]:
+					st.set_color(Color(0.26, 0.30, 0.30, 1))
+					st.set_normal(cap[2])
+					st.set_uv(Vector2.ZERO)
+					st.add_vertex(o + Vector3(q.x, cap[1], q.y))
+	return st.commit()
+
+
+## 台灣的航照比較暗，可以多補亮一點
+static func _in_taiwan(la: float, lo: float) -> bool:
+	return la > 21.8 and la < 26.5 and lo > 118.1 and lo < 122.4
+
+
+## 台北 101 在目前場景裡的位置（公尺）；不在範圍內回傳 Vector2.INF
+static func _t101_at(la: float, lo: float, sp: float) -> Vector2:
+	var p := Vector2((T101.y - lo) * M_DEG * cos(deg_to_rad(la)), (la - T101.x) * M_DEG)
+	return p if maxf(absf(p.x), absf(p.y)) < sp * 0.48 and sp <= 9000.0 else Vector2.INF
+
+
 static func _strut(st: SurfaceTool, a: Vector3, b: Vector3, w: float) -> void:
 	var d := (b - a).normalized()
 	var x := d.cross(Vector3.FORWARD if absf(d.z) < 0.9 else Vector3.RIGHT).normalized() * w * 0.5
@@ -793,7 +902,7 @@ func _make_nodes(job: Dictionary, img: Image) -> void:
 	gm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if img:
 		gm.albedo_texture = ImageTexture.create_from_image(img)
-		_bal = _balance(img)
+		_bal = _balance(img, 1.6 if _in_taiwan(lat, lon) else 1.15)
 		gm.albedo_color = Color(0.66, 0.66, 0.67) * gain() * _bal       # 影像本身已含陽光，再打光要先壓暗
 	else:
 		gm.albedo_color = Color(0.4, 0.45, 0.38)
@@ -818,6 +927,14 @@ func _make_nodes(job: Dictionary, img: Image) -> void:
 		iron.roughness = 0.75
 		iron.cull_mode = BaseMaterial3D.CULL_DISABLED
 		_add(job.tower, iron)
+	if job.has("t101_mesh"):
+		var gs := Shader.new()
+		gs.code = GLASS
+		var gm2 := ShaderMaterial.new()
+		gm2.shader = gs
+		gm2.set_shader_parameter("gain", gain() * 0.42)
+		gm2.set_shader_parameter("sky", 0.12 if gain() < 1.0 else 1.0)
+		_add(job.t101_mesh, gm2)
 	if job.nb > 0 and (job.walls[0] as PackedVector3Array).size() > 0:
 		var w: Array = job.walls
 		var b := []
@@ -917,7 +1034,7 @@ func close() -> void:
 
 ## 相容渲染器（Quest、Mac、線上版）同樣的光照會比較暗 → 材質補亮
 static func gain() -> float:
-	if App.is_mobile():
+	if App.is_mobile() or App.args.has("as-quest"):   # --as-quest：電腦上模擬頭盔的亮度
 		return 1.75                          # 頭盔裡看起來更暗，再補亮
 	return 1.4 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 0.88
 

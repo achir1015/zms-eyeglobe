@@ -45,7 +45,14 @@ func platform_name() -> String:
 	return OS.get_name()
 
 
+## Meta 商店版：更新由商店負責，App 內不檢查、也不連到商店以外的安裝檔
+func by_store() -> bool:
+	return OS.has_feature("store")
+
+
 func check() -> void:
+	if by_store():
+		return
 	if _busy:
 		return
 	_busy = true
@@ -85,6 +92,8 @@ static func compare(a: String, b: String) -> int:
 
 
 func apply_update() -> void:
+	if by_store():
+		return
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("location.reload()")
 		return

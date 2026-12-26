@@ -51,7 +51,10 @@ func _ready() -> void:
 	user.name = "User"
 	add_child(user)
 	user.setup(App.xr)
-	user.home_requested.connect(go_home)
+	user.home_requested.connect(func():
+		if tutor_on:                               # 頭盔：教學中按 B／Y／選單鍵＝跳過教學
+			stop_tutorial()
+		go_home())
 	env.apply(str(App.settings.env))
 	world = World.new()
 	world.name = "World"
@@ -606,6 +609,51 @@ func _build_pt_btn() -> void:
 		toggle_passthrough())
 	_pt_area.set_meta("on_hover", func(on: bool): disc.scale = Vector3.ONE * (1.15 if on else 1.0))
 	refresh_pt_btn()
+	_build_skip_btn()
+
+
+var _skip_btn: Node3D
+var _skip_area: Area3D
+
+
+## 頭盔：教學進行中，正前方下面的「跳過教學」（注視停留、捏合、手把都能按）
+func _build_skip_btn() -> void:
+	_skip_btn = Node3D.new()
+	_skip_btn.top_level = true
+	_skip_btn.visible = false
+	add_child(_skip_btn)
+	var disc := MeshInstance3D.new()
+	disc.mesh = _pause_disc.mesh
+	disc.rotation.x = PI / 2
+	disc.material_override = _pause_disc.material_override
+	_skip_btn.add_child(disc)
+	var l := _pt_lbl.duplicate() as Label3D
+	l.text = "跳過教學\nSkip"
+	l.modulate = Color(1.0, 0.85, 0.4)
+	_skip_btn.add_child(l)
+	_skip_area = _pt_area.duplicate() as Area3D
+	_skip_area.collision_layer = 0
+	_skip_btn.add_child(_skip_area)
+	_skip_area.set_meta("on_click", stop_tutorial)
+	_skip_area.set_meta("on_hover", func(on: bool): disc.scale = Vector3.ONE * (1.15 if on else 1.0))
+
+
+func _update_skip_btn(dt: float) -> void:
+	if _skip_btn == null:
+		return
+	var show: bool = tutor_on and (App.xr or App.args.has("skip3d"))
+	_skip_area.collision_layer = 4 if show else 0
+	if show:
+		var hp: Vector3 = user.head_pos()
+		var yaw: float = user.head_yaw()
+		var want := hp + Vector3(-sin(yaw), 0, -cos(yaw)) * 0.9 + Vector3(0, -0.52, 0)
+		if not _skip_btn.visible or _skip_btn.global_position.distance_to(want) > 0.45:
+			_skip_btn.set_meta("target", want)
+		var tgt: Vector3 = _skip_btn.get_meta("target", want)
+		_skip_btn.global_position = _skip_btn.global_position.lerp(tgt, clampf(dt * 2.5, 0, 1)) if _skip_btn.visible else tgt
+		_skip_btn.look_at(hp, Vector3.UP)
+		_skip_btn.rotate_object_local(Vector3.UP, PI)
+	_skip_btn.visible = show
 
 
 func toggle_passthrough() -> void:
@@ -694,6 +742,7 @@ func _process(dt: float) -> void:
 	if _panel_btn:
 		_panel_btn.visible = not windows.is_empty()
 	_update_pause_btn(dt)
+	_update_skip_btn(dt)
 	if _dwell_ring and _dwell_ring.visible and Engine.get_process_frames() - _dwell_seen > 2:
 		_dwell_ring.visible = false
 	_update_drag()
@@ -1028,6 +1077,31 @@ func _run_test() -> void:
 				elif kv[1] == "ring":
 					while world.city._ring_busy:
 						await get_tree().process_frame
+				elif kv[1].begins_with("at="):               # app:at=東,離地高,南（飛行位置，公尺）
+					var g := kv[1].substr(3).split(",")
+					world.city.fp = Vector3(float(g[0]), world.city.ground(float(g[0]), float(g[2])) + float(g[1]), float(g[2]))
+				elif kv[1] == "hud":                         # 截圖時隱藏主畫面圖示與電腦版狀態列
+					hud.visible = false
+					launcher.visible = false
+				elif kv[1] == "fps":                         # 連續 3 秒的平均每秒幀數
+					var vp := get_viewport().get_viewport_rid()
+					RenderingServer.viewport_set_measure_render_time(vp, true)
+					var f0 := Engine.get_process_frames()
+					await get_tree().create_timer(3.0).timeout
+					print("FPS ", (Engine.get_process_frames() - f0) / 3.0, " cpu=", snappedf(RenderingServer.viewport_get_measured_render_time_cpu(vp), 0.1), " gpu=", snappedf(RenderingServer.viewport_get_measured_render_time_gpu(vp), 0.1), " proc=", snappedf(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, 0.1), " draws=", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), " tri=", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME), " vram_mb=", int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576))
+				elif kv[1] == "skip":                        # 開始教學，2 秒後按頭盔的「跳過教學」
+					start_tutorial.call_deferred()
+					await get_tree().create_timer(2.5).timeout
+					var sc: Dictionary = {"on": tutor_on, "shown": _skip_btn.visible, "layer": _skip_area.collision_layer}
+					(_skip_area.get_meta("on_click") as Callable).call()
+					await get_tree().create_timer(1.5).timeout
+					print("SKIP ", sc, " after=", tutor_on)
+				elif kv[1] == "hide":
+					for c in world.city.land.get_children():
+						if c is Node3D and not c is MeshInstance3D:
+							c.visible = false
+				elif kv[1] == "fly":
+					world.city.show_fly()
 				elif kv[1].begins_with("look="):             # app:look=偏航度,俯仰度
 					var g := kv[1].substr(5).split(",")
 					user.follow_look(deg_to_rad(float(g[0])), deg_to_rad(float(g[1])), 1.0)
